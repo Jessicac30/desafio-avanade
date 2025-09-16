@@ -1,111 +1,115 @@
-using AutoMapper;
-using FluentAssertions;
-using Moq;
-using Sales.Application.DTOs;
-using Sales.Application.Services;
-using Sales.Domain.Entities;
-using Sales.Domain.Interfaces;
-using Shared.Common.Messaging;
-using Xunit;
+// Sales.Domain/Entities/Order.cs
+using Shared.Common.Models;
 
-namespace Sales.Tests;
+namespace Sales.Domain.Entities;
 
-public class OrderServiceTests
+public class Order : BaseEntity
 {
-    private readonly Mock<IOrderRepository> _mockRepository;
-    private readonly Mock<IMapper> _mockMapper;
-    private readonly Mock<IMessageBus> _mockMessageBus;
-    private readonly OrderService _service;
+    public string CustomerEmail { get; set; } = string.Empty;
+    public OrderStatus Status { get; set; } = OrderStatus.Pending;
+    public decimal TotalAmount { get; set; }
+    public List<OrderItem> Items { get; set; } = new();
+}
 
-    public OrderServiceTests()
+public class OrderItem : BaseEntity
+{
+    public Guid OrderId { get; set; }
+    public Order Order { get; set; } = null!;
+    public Guid ProductId { get; set; }
+    public string ProductName { get; set; } = string.Empty;
+    public int Quantity { get; set; }
+    public decimal UnitPrice { get; set; }
+    public decimal TotalPrice => Quantity * UnitPrice;
+}
+
+public enum OrderStatus
+{
+    Pending,
+    Confirmed,
+    Cancelled,
+    Shipped,
+    Delivered
+}
+
+// Sales.Domain/Interfaces/IOrderRepository.cs
+using Sales.Domain.Entities;
+
+namespace Sales.Domain.Interfaces;
+
+public interface IOrderRepository
+{
+    Task<Order?> GetByIdAsync(Guid id);
+    Task<IEnumerable<Order>> GetAllAsync();
+    Task<IEnumerable<Order>> GetByCustomerEmailAsync(string customerEmail);
+    Task<Order> CreateAsync(Order order);
+    Task<Order> UpdateAsync(Order order);
+    Task<bool> DeleteAsync(Guid id);
+}
+
+// Sales.Domain/Interfaces/IInventoryService.cs
+namespace Sales.Domain.Interfaces;
+
+public interface IInventoryService
+{
+    Task<bool> CheckStockAvailabilityAsync(Guid productId, int quantity);
+    Task<ProductInfo?> GetProductInfoAsync(Guid productId);
+    Task<bool> ReserveStockAsync(Guid productId, int quantity);
+}
+
+public record ProductInfo(Guid Id, string Name, decimal Price, int Stock);
+
+// Sales.Infrastructure/Data/SalesDbContext.cs
+using Microsoft.EntityFrameworkCore;
+using Sales.Domain.Entities;
+
+namespace Sales.Infrastructure.Data;
+
+public class SalesDbContext : DbContext
+{
+    public SalesDbContext(DbContextOptions<SalesDbContext> options) : base(options) { }
+
+    public DbSet<Order> Orders { get; set; }
+    public DbSet<OrderItem> OrderItems { get; set; }
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        _mockRepository = new Mock<IOrderRepository>();
-        _mockMapper = new Mock<IMapper>();
-        _mockMessageBus = new Mock<IMessageBus>();
-        _service = new OrderService(_mockRepository.Object, _mockMapper.Object, _mockMessageBus.Object);
-    }
+        modelBuilder.Entity<Order>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.CustomerEmail).IsRequired().HasMaxLength(200);
+            entity.Property(e => e.Status).HasConversion<string>();
+            entity.Property(e => e.TotalAmount).HasColumnType("decimal(18,2)");
+            entity.HasIndex(e => e.CustomerEmail);
+        });
 
-    [Fact]
-    public async Task GetByIdAsync_WhenOrderExists_ShouldReturnSuccessResult()
-    {
-        // Arrange
-        var orderId = Guid.NewGuid();
-        var order = new Order { Id = orderId, OrderNumber = "ORD-001" };
-        var orderDto = new OrderDto { Id = orderId, OrderNumber = "ORD-001" };
+        modelBuilder.Entity<OrderItem>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.ProductName).IsRequired().HasMaxLength(200);
+            entity.Property(e => e.UnitPrice).HasColumnType("decimal(18,2)");
+            entity.HasOne(e => e.Order)
+                  .WithMany(o => o.Items)
+                  .HasForeignKey(e => e.OrderId)
+                  .OnDelete(DeleteBehavior.Cascade);
+        });
 
-        _mockRepository.Setup(r => r.GetByIdAsync(orderId))
-            .ReturnsAsync(order);
-        _mockMapper.Setup(m => m.Map<OrderDto>(order))
-            .Returns(orderDto);
-
-        // Act
-        var result = await _service.GetByIdAsync(orderId);
-
-        // Assert
-        result.Success.Should().BeTrue();
-        result.Data.Should().BeEquivalentTo(orderDto);
-    }
-
-    [Fact]
-    public async Task GetByIdAsync_WhenOrderDoesNotExist_ShouldReturnErrorResult()
-    {
-        // Arrange
-        var orderId = Guid.NewGuid();
-        _mockRepository.Setup(r => r.GetByIdAsync(orderId))
-            .ReturnsAsync((Order?)null);
-
-        // Act
-        var result = await _service.GetByIdAsync(orderId);
-
-        // Assert
-        result.Success.Should().BeFalse();
-        result.Message.Should().Be("Pedido não encontrado");
-    }
-
-    [Fact]
-    public async Task ConfirmOrderAsync_WhenOrderIsPending_ShouldReturnSuccessResult()
-    {
-        // Arrange
-        var orderId = Guid.NewGuid();
-        var order = new Order 
-        { 
-            Id = orderId, 
-            Status = OrderStatus.Pending,
-            Items = new List<OrderItem> { new() { ProductId = Guid.NewGuid(), Quantity = 1 } }
-        };
-
-        _mockRepository.Setup(r => r.GetByIdAsync(orderId))
-            .ReturnsAsync(order);
-        _mockRepository.Setup(r => r.UpdateAsync(It.IsAny<Order>()))
-            .ReturnsAsync(order);
-
-        // Act
-        var result = await _service.ConfirmOrderAsync(orderId);
-
-        // Assert
-        result.Success.Should().BeTrue();
-        order.Status.Should().Be(OrderStatus.Confirmed);
-    }
-
-    [Fact]
-    public async Task ConfirmOrderAsync_WhenOrderIsNotPending_ShouldReturnErrorResult()
-    {
-        // Arrange
-        var orderId = Guid.NewGuid();
-        var order = new Order 
-        { 
-            Id = orderId, 
-            Status = OrderStatus.Completed
-        };
-
-        _mockRepository.Setup(r => r.GetByIdAsync(orderId))
-            .ReturnsAsync(order);
-
-        // Act
-        var result = await _service.ConfirmOrderAsync(orderId);
-
-        // Assert
-        result.Success.Should().BeFalse();
-        result.Message.Should().Be("Pedido não pode ser confirmado no status atual");
+        base.OnModelCreating(modelBuilder);
     }
 }
+
+// Sales.Infrastructure/Repositories/OrderRepository.cs
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Sales.Domain.Entities;
+using Sales.Domain.Interfaces;
+using Sales.Infrastructure.Data;
+
+namespace Sales.Infrastructure.Repositories;
+
+public class OrderRepository : IOrderRepository
+{
+    private readonly SalesDbContext _context;
+    private readonly ILogger<OrderRepository> _logger;
+
+    public OrderRepository(SalesDbContext context, ILogger<OrderRepository> logger)
+    
