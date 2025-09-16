@@ -1,4 +1,4 @@
-# Desafio Avanede - Microserviços E-commerce
+# Desafio Avanade - Microserviços E-commerce
 
 Este projeto implementa uma arquitetura de microserviços para um sistema de e-commerce utilizando .NET 8, seguindo os princípios de Clean Architecture e Domain-Driven Design.
 
@@ -63,7 +63,7 @@ EcommerceMicroservices/
 1. Clone o repositório:
 ```bash
 git clone <url-do-repositorio>
-cd desafio-avanede
+cd desafio-avanade
 ```
 
 2. Execute com Docker Compose:
@@ -228,4 +228,4 @@ Este projeto está sob a licença MIT. Veja o arquivo [LICENSE](LICENSE) para ma
 
 ---
 
-**Desenvolvido para o Desafio Avanede** 🚀
+**Desenvolvido para o Desafio Avanade** 🚀
